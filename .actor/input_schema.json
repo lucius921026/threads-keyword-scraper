@@ -1,0 +1,33 @@
+{
+    "title": "Threads Keyword Scraper Input",
+    "description": "Configure search keywords and scraping options",
+    "type": "object",
+    "schemaVersion": 1,
+    "properties": {
+        "searchQueries": {
+            "title": "Search Keywords",
+            "type": "array",
+            "description": "Keywords or hashtags to search (e.g., '交友app', '#科技新創')",
+            "editor": "stringList",
+            "default": ["交友app", "交友軟體", "app推薦"]
+        },
+        "resultsLimit": {
+            "title": "Results per keyword",
+            "type": "integer",
+            "description": "Max number of posts to scrape per keyword",
+            "default": 20,
+            "minimum": 1,
+            "maximum": 100
+        },
+        "searchFilter": {
+            "title": "Sort by",
+            "type": "string",
+            "description": "Sort results by Top (popular) or Recent (newest)",
+            "editor": "select",
+            "default": "top",
+            "enum": ["top", "recent"],
+            "enumTitles": ["Top (Popular)", "Recent (Newest)"]
+        }
+    },
+    "required": ["searchQueries"]
+}

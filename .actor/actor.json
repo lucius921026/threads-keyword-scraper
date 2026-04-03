@@ -1,0 +1,9 @@
+{
+    "actorSpecification": 1,
+    "name": "threads-keyword-scraper",
+    "title": "Threads Keyword Scraper (Free)",
+    "description": "Search Threads posts by keywords/hashtags. Extract post content, author, likes, replies, reposts, and more.",
+    "version": "0.1",
+    "input": "./input_schema.json",
+    "dockerfile": "./Dockerfile"
+}

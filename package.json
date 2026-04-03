@@ -1,0 +1,14 @@
+{
+    "name": "threads-keyword-scraper",
+    "version": "0.1.0",
+    "type": "module",
+    "description": "Free Apify actor to search Threads posts by keywords and hashtags",
+    "dependencies": {
+        "apify": "^3.1.0",
+        "crawlee": "^3.5.0",
+        "playwright": "^1.40.0"
+    },
+    "scripts": {
+        "start": "node src/main.js"
+    }
+}
