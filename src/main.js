@@ -152,40 +152,17 @@ const crawler = new PlaywrightCrawler({
                 // ── Extract engagement metrics ──────────────
                 // Threads displays engagement in this order: ❤️ Likes | 💬 Replies | 🔄 Reposts | ▶️ Shares
                 
-                // Strategy 1: Look for SVG icons and their adjacent text
-                const svgIcons = el.querySelectorAll('svg');
-                const iconData = [];
+                // Debug: collect all aria-labels and numbers for analysis
+                const debugInfo = { ariaLabels: [], numbers: [] };
                 
-                svgIcons.forEach(svg => {
-                    // Get the parent element that might contain the count
-                    let parent = svg.parentElement;
-                    if (!parent) return;
-                    
-                    // Sometimes the count is in a sibling span
-                    const siblings = parent.parentElement?.querySelectorAll('span') || [];
-                    siblings.forEach(span => {
-                        const text = span.innerText?.trim();
-                        if (text && /^[\d,]+\.?\d*\s*[KkMm]?$/.test(text)) {
-                            // Get aria-label from the button/link ancestor
-                            let ariaEl = parent;
-                            for (let i = 0; i < 5; i++) {
-                                if (ariaEl.hasAttribute('aria-label')) break;
-                                ariaEl = ariaEl.parentElement;
-                                if (!ariaEl) break;
-                            }
-                            
-                            const ariaLabel = (ariaEl?.getAttribute('aria-label') || '').toLowerCase();
-                            iconData.push({ text, ariaLabel, element: parent });
-                        }
-                    });
-                });
-                
-                // Strategy 2: Find all interactive elements with aria-labels
+                // Strategy 1: Find all interactive elements with aria-labels
                 const buttons = el.querySelectorAll('div[role="button"], button, a[role="link"], [aria-label]');
                 
                 buttons.forEach(btn => {
-                    const ariaLabel = (btn.getAttribute('aria-label') || '').toLowerCase();
+                    const ariaLabel = btn.getAttribute('aria-label') || '';
                     if (!ariaLabel) return;
+                    
+                    const lowerLabel = ariaLabel.toLowerCase();
                     
                     // Find associated number - could be in aria-label itself or in child spans
                     let countText = '';
@@ -200,38 +177,41 @@ const crawler = new PlaywrightCrawler({
                         spans.forEach(span => {
                             const text = span.innerText?.trim();
                             if (text && /^[\d,]+\.?\d*\s*[KkMm]?$/.test(text)) {
-                                countText = text;
+                                if (!countText) countText = text;
                             }
                         });
+                    }
+                    
+                    if (countText) {
+                        debugInfo.ariaLabels.push({ label: ariaLabel, count: countText });
                     }
                     
                     if (!countText) return;
                     
                     const count = parseCountInPage(countText);
                     
-                    // Like button (heart icon)
-                    if (ariaLabel.includes('like') || ariaLabel.includes('讚')) {
+                    // Like button (heart icon) - various patterns
+                    if (lowerLabel.includes('like') || lowerLabel.includes('讚')) {
                         postData.likes = Math.max(postData.likes, count);
                     }
                     // Reply button (comment/speech bubble icon)
-                    else if (ariaLabel.includes('repl') || ariaLabel.includes('comment') || 
-                             ariaLabel.includes('回覆') || ariaLabel.includes('評論')) {
+                    else if (lowerLabel.includes('repl') || lowerLabel.includes('comment') || 
+                             lowerLabel.includes('回覆') || lowerLabel.includes('評論')) {
                         postData.replies = Math.max(postData.replies, count);
                     }
                     // Repost button (retweet/circular arrows icon)
-                    else if (ariaLabel.includes('repost') || ariaLabel.includes('轉發') ||
-                             ariaLabel.includes('quote')) {
+                    else if (lowerLabel.includes('repost') || lowerLabel.includes('轉發') ||
+                             lowerLabel.includes('quote')) {
                         postData.reposts = Math.max(postData.reposts, count);
                     }
                     // Share button (forward/send icon)
-                    else if (ariaLabel.includes('share') || ariaLabel.includes('send') ||
-                             ariaLabel.includes('分享') || ariaLabel.includes('傳送')) {
+                    else if (lowerLabel.includes('share') || lowerLabel.includes('send') ||
+                             lowerLabel.includes('分享') || lowerLabel.includes('傳送')) {
                         postData.shares = Math.max(postData.shares, count);
                     }
                 });
 
-                // Strategy 3: Fallback - find all numbers in order
-                // Threads layout: [❤️ number] [💬 number] [🔄 number] [▶️ number]
+                // Strategy 2: Fallback - find all numbers in DOM order
                 if (postData.likes === 0 || postData.replies === 0) {
                     const allSpans = el.querySelectorAll('span');
                     const numbers = [];
@@ -247,14 +227,15 @@ const crawler = new PlaywrightCrawler({
                         }
                     });
                     
-                    // Threads typically shows: Likes, Replies, Reposts, Shares (in that order)
+                    debugInfo.numbers = numbers;
+                    
+                    // Threads shows engagement in order: Likes, Replies, Reposts, Shares
                     if (numbers.length >= 4 && postData.likes === 0) {
                         postData.likes = parseCountInPage(numbers[0]);
                         postData.replies = parseCountInPage(numbers[1]);
                         postData.reposts = parseCountInPage(numbers[2]);
                         postData.shares = parseCountInPage(numbers[3]);
                     } else if (numbers.length === 3 && postData.likes === 0) {
-                        // Sometimes shares is hidden
                         postData.likes = parseCountInPage(numbers[0]);
                         postData.replies = parseCountInPage(numbers[1]);
                         postData.reposts = parseCountInPage(numbers[2]);
@@ -264,6 +245,11 @@ const crawler = new PlaywrightCrawler({
                     } else if (numbers.length === 1 && postData.likes === 0) {
                         postData.likes = parseCountInPage(numbers[0]);
                     }
+                }
+
+                // Store debug info for first post
+                if (i === 0) {
+                    postData._debug = debugInfo;
                 }
 
                 postData.totalEngagement = postData.likes + postData.replies + postData.reposts + postData.shares;
@@ -298,9 +284,17 @@ const crawler = new PlaywrightCrawler({
 
         log.info(`✅ Found ${posts.length} posts for "${keyword}"`);
 
-        // Debug: log first post's engagement data
+        // Debug: log first post's engagement data and raw data
         if (posts.length > 0) {
-            log.info(`📊 Sample engagement (first post): Likes=${posts[0].likes}, Replies=${posts[0].replies}, Reposts=${posts[0].reposts}, Shares=${posts[0].shares}`);
+            const first = posts[0];
+            log.info(`📊 Sample engagement (first post): Likes=${first.likes}, Replies=${first.replies}, Reposts=${first.reposts}, Shares=${first.shares}`);
+            
+            if (first._debug) {
+                log.info(`🔍 Debug - Found aria-labels: ${JSON.stringify(first._debug.ariaLabels)}`);
+                log.info(`🔍 Debug - Found numbers in DOM: ${JSON.stringify(first._debug.numbers)}`);
+                // Clean up debug data before saving
+                delete first._debug;
+            }
         }
 
         // Save results to dataset
