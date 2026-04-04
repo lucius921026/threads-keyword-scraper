@@ -111,6 +111,7 @@ const crawler = new PlaywrightCrawler({
                     likes: 0,
                     replies: 0,
                     reposts: 0,
+                    shares: 0,
                     totalEngagement: 0,
                     timestamp: '',
                     scrapedAt: new Date().toISOString(),
@@ -149,43 +150,123 @@ const crawler = new PlaywrightCrawler({
                 }
 
                 // ── Extract engagement metrics ──────────────
-                // Method 1: aria-label attributes
-                const interactiveEls = el.querySelectorAll('[aria-label]');
-                interactiveEls.forEach(btn => {
-                    const label = (btn.getAttribute('aria-label') || '').toLowerCase();
-                    const numMatch = label.match(/([\d,.]+[km]?)/i);
-                    const countText = numMatch ? numMatch[1] : '0';
-
-                    if (label.includes('like') || label.includes('讚') || label.includes('♥')) {
-                        postData.likes = Math.max(postData.likes, parseCountInPage(countText));
-                    } else if (label.includes('repl') || label.includes('回覆') || label.includes('comment')) {
-                        postData.replies = Math.max(postData.replies, parseCountInPage(countText));
-                    } else if (label.includes('repost') || label.includes('轉') || label.includes('share')) {
-                        postData.reposts = Math.max(postData.reposts, parseCountInPage(countText));
+                // Threads displays engagement in this order: ❤️ Likes | 💬 Replies | 🔄 Reposts | ▶️ Shares
+                
+                // Strategy 1: Look for SVG icons and their adjacent text
+                const svgIcons = el.querySelectorAll('svg');
+                const iconData = [];
+                
+                svgIcons.forEach(svg => {
+                    // Get the parent element that might contain the count
+                    let parent = svg.parentElement;
+                    if (!parent) return;
+                    
+                    // Sometimes the count is in a sibling span
+                    const siblings = parent.parentElement?.querySelectorAll('span') || [];
+                    siblings.forEach(span => {
+                        const text = span.innerText?.trim();
+                        if (text && /^[\d,]+\.?\d*\s*[KkMm]?$/.test(text)) {
+                            // Get aria-label from the button/link ancestor
+                            let ariaEl = parent;
+                            for (let i = 0; i < 5; i++) {
+                                if (ariaEl.hasAttribute('aria-label')) break;
+                                ariaEl = ariaEl.parentElement;
+                                if (!ariaEl) break;
+                            }
+                            
+                            const ariaLabel = (ariaEl?.getAttribute('aria-label') || '').toLowerCase();
+                            iconData.push({ text, ariaLabel, element: parent });
+                        }
+                    });
+                });
+                
+                // Strategy 2: Find all interactive elements with aria-labels
+                const buttons = el.querySelectorAll('div[role="button"], button, a[role="link"], [aria-label]');
+                
+                buttons.forEach(btn => {
+                    const ariaLabel = (btn.getAttribute('aria-label') || '').toLowerCase();
+                    if (!ariaLabel) return;
+                    
+                    // Find associated number - could be in aria-label itself or in child spans
+                    let countText = '';
+                    
+                    // First try: extract from aria-label (e.g., "90 replies")
+                    const ariaMatch = ariaLabel.match(/([\d,]+\.?\d*)\s*[KkMm]?/);
+                    if (ariaMatch) {
+                        countText = ariaMatch[0].trim();
+                    } else {
+                        // Second try: look in child spans
+                        const spans = btn.querySelectorAll('span');
+                        spans.forEach(span => {
+                            const text = span.innerText?.trim();
+                            if (text && /^[\d,]+\.?\d*\s*[KkMm]?$/.test(text)) {
+                                countText = text;
+                            }
+                        });
+                    }
+                    
+                    if (!countText) return;
+                    
+                    const count = parseCountInPage(countText);
+                    
+                    // Like button (heart icon)
+                    if (ariaLabel.includes('like') || ariaLabel.includes('讚')) {
+                        postData.likes = Math.max(postData.likes, count);
+                    }
+                    // Reply button (comment/speech bubble icon)
+                    else if (ariaLabel.includes('repl') || ariaLabel.includes('comment') || 
+                             ariaLabel.includes('回覆') || ariaLabel.includes('評論')) {
+                        postData.replies = Math.max(postData.replies, count);
+                    }
+                    // Repost button (retweet/circular arrows icon)
+                    else if (ariaLabel.includes('repost') || ariaLabel.includes('轉發') ||
+                             ariaLabel.includes('quote')) {
+                        postData.reposts = Math.max(postData.reposts, count);
+                    }
+                    // Share button (forward/send icon)
+                    else if (ariaLabel.includes('share') || ariaLabel.includes('send') ||
+                             ariaLabel.includes('分享') || ariaLabel.includes('傳送')) {
+                        postData.shares = Math.max(postData.shares, count);
                     }
                 });
 
-                // Method 2: Look for visible number elements near icons
-                if (postData.likes === 0 && postData.replies === 0) {
-                    const allText = el.querySelectorAll('span');
+                // Strategy 3: Fallback - find all numbers in order
+                // Threads layout: [❤️ number] [💬 number] [🔄 number] [▶️ number]
+                if (postData.likes === 0 || postData.replies === 0) {
+                    const allSpans = el.querySelectorAll('span');
                     const numbers = [];
-                    allText.forEach(span => {
-                        const t = span.innerText?.trim();
-                        if (t && /^[\d,.]+[KkMm]?$/.test(t)) {
-                            numbers.push(t);
+                    
+                    allSpans.forEach(span => {
+                        const text = span.innerText?.trim();
+                        // Must be ONLY a number (with optional K/M suffix)
+                        if (text && /^[\d,]+\.?\d*\s*[KkMm]?$/.test(text)) {
+                            // Avoid duplicates
+                            if (!numbers.includes(text)) {
+                                numbers.push(text);
+                            }
                         }
                     });
-                    // Typically order is: replies, reposts, likes
-                    if (numbers.length >= 3) {
-                        postData.replies = parseCountInPage(numbers[0]);
-                        postData.reposts = parseCountInPage(numbers[1]);
-                        postData.likes = parseCountInPage(numbers[2]);
-                    } else if (numbers.length >= 1) {
-                        postData.likes = parseCountInPage(numbers[numbers.length - 1]);
+                    
+                    // Threads typically shows: Likes, Replies, Reposts, Shares (in that order)
+                    if (numbers.length >= 4 && postData.likes === 0) {
+                        postData.likes = parseCountInPage(numbers[0]);
+                        postData.replies = parseCountInPage(numbers[1]);
+                        postData.reposts = parseCountInPage(numbers[2]);
+                        postData.shares = parseCountInPage(numbers[3]);
+                    } else if (numbers.length === 3 && postData.likes === 0) {
+                        // Sometimes shares is hidden
+                        postData.likes = parseCountInPage(numbers[0]);
+                        postData.replies = parseCountInPage(numbers[1]);
+                        postData.reposts = parseCountInPage(numbers[2]);
+                    } else if (numbers.length === 2 && postData.likes === 0) {
+                        postData.likes = parseCountInPage(numbers[0]);
+                        postData.replies = parseCountInPage(numbers[1]);
+                    } else if (numbers.length === 1 && postData.likes === 0) {
+                        postData.likes = parseCountInPage(numbers[0]);
                     }
                 }
 
-                postData.totalEngagement = postData.likes + postData.replies + postData.reposts;
+                postData.totalEngagement = postData.likes + postData.replies + postData.reposts + postData.shares;
 
                 // ── Extract timestamp ───────────────────────
                 const timeEl = el.querySelector('time');
@@ -216,6 +297,11 @@ const crawler = new PlaywrightCrawler({
         }, { keyword, limit: resultsLimit });
 
         log.info(`✅ Found ${posts.length} posts for "${keyword}"`);
+
+        // Debug: log first post's engagement data
+        if (posts.length > 0) {
+            log.info(`📊 Sample engagement (first post): Likes=${posts[0].likes}, Replies=${posts[0].replies}, Reposts=${posts[0].reposts}, Shares=${posts[0].shares}`);
+        }
 
         // Save results to dataset
         if (posts.length > 0) {
