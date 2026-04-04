@@ -151,105 +151,46 @@ const crawler = new PlaywrightCrawler({
 
                 // ── Extract engagement metrics ──────────────
                 // Threads displays engagement in this order: ❤️ Likes | 💬 Replies | 🔄 Reposts | ▶️ Shares
+                // We extract all numbers from the DOM in order and assign them accordingly
                 
-                // Debug: collect all aria-labels and numbers for analysis
-                const debugInfo = { ariaLabels: [], numbers: [] };
+                const allSpans = el.querySelectorAll('span');
+                const numbers = [];
                 
-                // Strategy 1: Find all interactive elements with aria-labels
-                const buttons = el.querySelectorAll('div[role="button"], button, a[role="link"], [aria-label]');
-                
-                buttons.forEach(btn => {
-                    const ariaLabel = btn.getAttribute('aria-label') || '';
-                    if (!ariaLabel) return;
-                    
-                    const lowerLabel = ariaLabel.toLowerCase();
-                    
-                    // Find associated number - could be in aria-label itself or in child spans
-                    let countText = '';
-                    
-                    // First try: extract from aria-label (e.g., "90 replies")
-                    const ariaMatch = ariaLabel.match(/([\d,]+\.?\d*)\s*[KkMm]?/);
-                    if (ariaMatch) {
-                        countText = ariaMatch[0].trim();
-                    } else {
-                        // Second try: look in child spans
-                        const spans = btn.querySelectorAll('span');
-                        spans.forEach(span => {
-                            const text = span.innerText?.trim();
-                            if (text && /^[\d,]+\.?\d*\s*[KkMm]?$/.test(text)) {
-                                if (!countText) countText = text;
-                            }
-                        });
-                    }
-                    
-                    if (countText) {
-                        debugInfo.ariaLabels.push({ label: ariaLabel, count: countText });
-                    }
-                    
-                    if (!countText) return;
-                    
-                    const count = parseCountInPage(countText);
-                    
-                    // Like button (heart icon) - various patterns
-                    if (lowerLabel.includes('like') || lowerLabel.includes('讚')) {
-                        postData.likes = Math.max(postData.likes, count);
-                    }
-                    // Reply button (comment/speech bubble icon)
-                    else if (lowerLabel.includes('repl') || lowerLabel.includes('comment') || 
-                             lowerLabel.includes('回覆') || lowerLabel.includes('評論')) {
-                        postData.replies = Math.max(postData.replies, count);
-                    }
-                    // Repost button (retweet/circular arrows icon)
-                    else if (lowerLabel.includes('repost') || lowerLabel.includes('轉發') ||
-                             lowerLabel.includes('quote')) {
-                        postData.reposts = Math.max(postData.reposts, count);
-                    }
-                    // Share button (forward/send icon)
-                    else if (lowerLabel.includes('share') || lowerLabel.includes('send') ||
-                             lowerLabel.includes('分享') || lowerLabel.includes('傳送')) {
-                        postData.shares = Math.max(postData.shares, count);
+                allSpans.forEach(span => {
+                    const text = span.innerText?.trim();
+                    // Must be ONLY a number (with optional K/M suffix)
+                    // Examples: "123", "1.5K", "2M"
+                    if (text && /^[\d,]+\.?\d*\s*[KkMm]?$/.test(text)) {
+                        // Avoid duplicates
+                        if (!numbers.includes(text)) {
+                            numbers.push(text);
+                        }
                     }
                 });
-
-                // Strategy 2: Fallback - find all numbers in DOM order
-                if (postData.likes === 0 || postData.replies === 0) {
-                    const allSpans = el.querySelectorAll('span');
-                    const numbers = [];
-                    
-                    allSpans.forEach(span => {
-                        const text = span.innerText?.trim();
-                        // Must be ONLY a number (with optional K/M suffix)
-                        if (text && /^[\d,]+\.?\d*\s*[KkMm]?$/.test(text)) {
-                            // Avoid duplicates
-                            if (!numbers.includes(text)) {
-                                numbers.push(text);
-                            }
-                        }
-                    });
-                    
-                    debugInfo.numbers = numbers;
-                    
-                    // Threads shows engagement in order: Likes, Replies, Reposts, Shares
-                    if (numbers.length >= 4 && postData.likes === 0) {
-                        postData.likes = parseCountInPage(numbers[0]);
-                        postData.replies = parseCountInPage(numbers[1]);
-                        postData.reposts = parseCountInPage(numbers[2]);
-                        postData.shares = parseCountInPage(numbers[3]);
-                    } else if (numbers.length === 3 && postData.likes === 0) {
-                        postData.likes = parseCountInPage(numbers[0]);
-                        postData.replies = parseCountInPage(numbers[1]);
-                        postData.reposts = parseCountInPage(numbers[2]);
-                    } else if (numbers.length === 2 && postData.likes === 0) {
-                        postData.likes = parseCountInPage(numbers[0]);
-                        postData.replies = parseCountInPage(numbers[1]);
-                    } else if (numbers.length === 1 && postData.likes === 0) {
-                        postData.likes = parseCountInPage(numbers[0]);
-                    }
-                }
-
-                // Store debug info for first post
-                if (i === 0) {
-                    postData._debug = debugInfo;
+                
+                // Threads consistently shows metrics in this order:
+                // Position 0: Likes (heart)
+                // Position 1: Replies (comment)
+                // Position 2: Reposts (retweet)
+                // Position 3: Shares (send) - sometimes hidden
+                
+                if (numbers.length >= 4) {
+                    postData.likes = parseCountInPage(numbers[0]);
+                    postData.replies = parseCountInPage(numbers[1]);
+                    postData.reposts = parseCountInPage(numbers[2]);
+                    postData.shares = parseCountInPage(numbers[3]);
+                } else if (numbers.length === 3) {
+                    // Shares might be hidden (0 or not displayed)
+                    postData.likes = parseCountInPage(numbers[0]);
+                    postData.replies = parseCountInPage(numbers[1]);
+                    postData.reposts = parseCountInPage(numbers[2]);
+                } else if (numbers.length === 2) {
+                    // Only likes and replies shown
+                    postData.likes = parseCountInPage(numbers[0]);
+                    postData.replies = parseCountInPage(numbers[1]);
+                } else if (numbers.length === 1) {
+                    // Only likes shown
+                    postData.likes = parseCountInPage(numbers[0]);
                 }
 
                 postData.totalEngagement = postData.likes + postData.replies + postData.reposts + postData.shares;
@@ -283,19 +224,6 @@ const crawler = new PlaywrightCrawler({
         }, { keyword, limit: resultsLimit });
 
         log.info(`✅ Found ${posts.length} posts for "${keyword}"`);
-
-        // Debug: log first post's engagement data and raw data
-        if (posts.length > 0) {
-            const first = posts[0];
-            log.info(`📊 Sample engagement (first post): Likes=${first.likes}, Replies=${first.replies}, Reposts=${first.reposts}, Shares=${first.shares}`);
-            
-            if (first._debug) {
-                log.info(`🔍 Debug - Found aria-labels: ${JSON.stringify(first._debug.ariaLabels)}`);
-                log.info(`🔍 Debug - Found numbers in DOM: ${JSON.stringify(first._debug.numbers)}`);
-                // Clean up debug data before saving
-                delete first._debug;
-            }
-        }
 
         // Save results to dataset
         if (posts.length > 0) {
